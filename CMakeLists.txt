@@ -13,5 +13,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 
 add_executable(cache_replay bench/cache_replay.cpp)
-target_include_directories(cache_replay PRIVATE include)
+
+add_library(moe_cache STATIC src/trace.cpp)
+
+target_include_directories(moe_cache PUBLIC include)
+target_link_libraries(cache_replay PRIVATE moe_cache)
+
+target_compile_options(moe_cache PRIVATE -Wall -Wextra)
 target_compile_options(cache_replay PRIVATE -Wall -Wextra)
