@@ -18,6 +18,7 @@ namespace moe_cache
     {
         none,
         lru,
+        lfu,
     };
     Policy parse_policy(std::string_view name);
     std::string_view policy_name(Policy policy);
@@ -33,6 +34,7 @@ namespace moe_cache
             Access access(ExpertKey key);
         private:
             struct Rank{
+                std::uint64_t frequency;
                 std::uint64_t last_use;
                 std::size_t slot;
                 // 非内联函数，同时Rank属于内部类，无法被外部访问，所以.cpp实现也合理

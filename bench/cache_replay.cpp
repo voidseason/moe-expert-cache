@@ -14,7 +14,7 @@ int main(int argc, char *argv[])
     // 第三个参数是可选的策略名。
     if (argc < 3 || argc > 4)
     {
-        std::cerr << "Usage: cache_replay TRACE.csv SLOTS [none|lru|all]\n";
+        std::cerr << "Usage: cache_replay TRACE.csv SLOTS [none|lru|lfu|all]\n";
         return 1;
     }
 
@@ -23,9 +23,9 @@ int main(int argc, char *argv[])
         const auto trace = moe_cache::read_trace(argv[1]);
         const auto slots = positive_arg(argv[2], "SLOTS");
 
-        // Run both policies by default.
-        const std::array<moe_cache::Policy, 2> all{
-            moe_cache::Policy::none, moe_cache::Policy::lru};
+        // 不给策略或给 all 时，三种策略各跑一遍，方便直接对比。
+        const std::array<moe_cache::Policy, 3> all{
+            moe_cache::Policy::none, moe_cache::Policy::lru, moe_cache::Policy::lfu};
         const bool run_all = argc == 3 || std::string_view{argv[3]} == "all";
         const moe_cache::Policy single = run_all ? moe_cache::Policy::none : moe_cache::parse_policy(argv[3]);
 

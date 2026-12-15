@@ -11,6 +11,8 @@ namespace moe_cache
             return Policy::none;
         if (name == "lru")
             return Policy::lru;
+        if (name == "lfu")
+            return Policy::lfu;
         throw std::invalid_argument("policy must be none, lru or lfu");
     }
 
@@ -22,12 +24,16 @@ namespace moe_cache
             return "none";
         case Policy::lru:
             return "lru";
+        case Policy::lfu:
+            return "lfu";
         }
         throw std::invalid_argument("unknown policy");
     }
 
     bool ExpertCache::Rank::operator<(const Rank &other) const noexcept
     {
+        if (frequency != other.frequency)
+            return frequency < other.frequency;
         return last_use < other.last_use;
     }
 
@@ -69,6 +75,7 @@ namespace moe_cache
         {
             auto& rank = slots_[found->second].rank;
             ranks_.erase(rank);
+            if (policy_ == Policy::lfu) ++rank.frequency;
             rank.last_use = clock_;
             ranks_.insert(rank);
             return {found->second, true, false};
@@ -88,7 +95,7 @@ namespace moe_cache
             ++used_;
         }
 
-        const Rank rank{clock_, slot};
+        const Rank rank{policy_ == Policy::lfu ? 1U : 0U, clock_, slot};
         slots_[slot] = {key, rank};
         index_.emplace(key, slot);
         ranks_.insert(rank);
