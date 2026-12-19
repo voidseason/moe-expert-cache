@@ -40,9 +40,9 @@ namespace moe_cache::bench {
     // weights 指向 GPU 显存中的权重。
     // result  指向 GPU 显存中本次访问的结果位置。
 
-    __glogal__ void checksum_expert(const Word* weight,std::size_t count,int round,Word* result)
+    __global__ void checksum_expert(const Word* weight,std::size_t count,int round,Word* result)
     {
-        if(blockId.x!=0||threadId.x!=0) return;
+        if(blockIdx.x!=0||threadIdx.x!=0) return;
 
         Word sum = 0;
         for (std::size_t i = 0; i < count; ++i) {
