@@ -47,6 +47,7 @@ int main(int argc, char *argv[])
         enqueue_copy();
         check_cuda(cudaStreamSynchronize(stream.get()), "warm up transfer");
 
+        // 正式计时：预热后，提交迭代次数的传输，记录开始和结束时间
         check_cuda(cudaEventRecord(start.get(), stream.get()), "start transfer timing");
         for (std::size_t i = 0; i < iterations; ++i)
             enqueue_copy();
