@@ -51,7 +51,7 @@ RunResult run_once(
     moe_cache::Policy cache_policy,
     moe_cache::TransferMode cuda_compute_mode,
     std::size_t words_per_expert,
-    int rounds)
+    int rounds, unsigned blocks)
 {
     // 计算每个专家权重块的字节数，并检查乘法溢出
     const std::size_t block_bytes = byte_count(words_per_expert,sizeof(std::uint32_t));
@@ -67,6 +67,13 @@ RunResult run_once(
     moe_cache::DeviceBuffer output(output_bytes);
 
     auto *device_results = static_cast<std::uint32_t *>(output.data());
+    // 并行版用 atomicAdd 合并各块，每轮在计时前把所有访问的初值设为 0。
+    if (blocks)
+    {
+        moe_cache::check_cuda(cudaMemsetAsync(device_results, 0, output_bytes,
+                                               loader.compute_stream()), "zero checksums");
+        loader.synchronize();
+    }
 
     // 统计从空缓存开始的这一轮访问。
     moe_cache::Stats stats;
@@ -96,7 +103,11 @@ RunResult run_once(
                 loader.wait_ready(access.slot));
 
         // 无论缓存是否命中，每次访问都提交一次校验计算。
-        moe_cache::bench::checksum_expert<<<1,1,0,loader.compute_stream()>>>(device_weights,words_per_expert,rounds,device_results + i);
+        if (blocks)
+            moe_cache::bench::parallel_checksum<<<blocks, moe_cache::bench::checksum_threads,
+                0, loader.compute_stream()>>>(device_weights, words_per_expert, rounds, device_results + i);
+        else
+            moe_cache::bench::checksum_expert<<<1,1,0,loader.compute_stream()>>>(device_weights,words_per_expert,rounds,device_results + i);
 
         // 检查本次核函数启动是否出错。
         moe_cache::check_cuda(
@@ -151,12 +162,13 @@ RunResult run_once(
 
 int main(int argc, char *argv[])
 {
-    if (argc != 7)
+    if (argc != 7 && argc != 8)
     {
         std::cerr
             << "Usage: " << argv[0]
             << " <trace_file> <gpu_slots> <cache_policy>"
-            << " <cuda_compute_mode> <staging_slots> <block_bytes>\n"
+            << " <cuda_compute_mode> <staging_slots> <block_bytes> [checksum_blocks]\n"
+            << "  checksum_blocks: 0 = single thread, 1..4096 = parallel, with warmup\n"
             << "  cache_policy:      0 = none, 1 = lru, 2 = lfu\n"
             << "  cuda_compute_mode: 0 = serial, 1 = overlap, 2 = both\n"
             << "  gpu_slots and staging_slots must be positive integers.\n"
@@ -171,6 +183,12 @@ int main(int argc, char *argv[])
     {
         // 1. 解析命令行参数
         const std::string trace_file = argv[1];
+        // 省略最后一项时保持原有计时行为和 14 列 CSV。
+        const bool experiment = argc == 8;
+        const auto blocks = experiment && std::string(argv[7]) != "0"
+            ? positive_arg(argv[7], "checksum_blocks") : 0;
+        if (blocks > 4096)
+            throw std::invalid_argument("checksum_blocks 不能超过 4096");
 
         const std::size_t gpu_slots =
             positive_arg(argv[2], "gpu_slots");
@@ -284,7 +302,7 @@ int main(int argc, char *argv[])
                     cache_policy,
                     mode,
                     words_per_expert,
-                    rounds);
+                    rounds, static_cast<unsigned>(blocks));
             }
             catch (const std::exception &error)
             {
@@ -301,6 +319,7 @@ int main(int argc, char *argv[])
             }
 
             // 只有校验通过，才输出一行 CSV。错误信息保留在标准错误中。
+            if (repeat == 0) return true; // 预热同样校验，但不写入统计。
             std::cout << mode_name << ','
                       << moe_cache::policy_name(cache_policy) << ','
                       << repeat << ','
@@ -314,14 +333,23 @@ int main(int argc, char *argv[])
                       << result.stats.evictions << ','
                       << result.stats.hit_rate() << ','
                       << result.h2d_bytes << ','
-                      << result.elapsed_ms << '\n';
+                      << result.elapsed_ms;
+            if (experiment) std::cout << ',' << blocks;
+            std::cout << '\n';
             return true;
         };
 
+        if (experiment)
+        {
+            if (mode_arg != "1" && !run_and_report(moe_cache::TransferMode::serial, 0)) return 1;
+            if (mode_arg != "0" && !run_and_report(moe_cache::TransferMode::overlap, 0)) return 1;
+        }
         // 表头只输出一次，后续每个成功的 run_once 输出一行。
         std::cout << std::setprecision(9)
                   << "mode,policy,repeat,slots,block_bytes,rounds,staging_slots,"
-                     "accesses,hits,misses,evictions,hit_rate,h2d_bytes,elapsed_ms\n";
+                     "accesses,hits,misses,evictions,hit_rate,h2d_bytes,elapsed_ms";
+        if (experiment) std::cout << ",checksum_blocks";
+        std::cout << '\n';
         for (std::size_t i = 0; i < repeats; ++i)
         {
             const std::size_t repeat = i + 1;
