@@ -5,8 +5,6 @@ from pathlib import Path
 from statistics import median
 
 
-
-
 def main():
     parser = argparse.ArgumentParser(description="汇总 GPU 实验 CSV，可选绘制耗时图")
     parser.add_argument("input", type=Path)
