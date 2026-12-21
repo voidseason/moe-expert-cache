@@ -16,7 +16,10 @@ def main():
     groups = defaultdict(list)
     config_fields = ("policy", "mode", "slots", "block_bytes", "rounds", "staging_slots", "accesses")
     with args.input.open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
+        reader = csv.DictReader(stream)
+        if "checksum_blocks" in (reader.fieldnames or []):
+            config_fields += ("checksum_blocks",)
+        for row in reader:
             key = tuple(row[field] for field in config_fields)
             groups[key].append(row)
     if not groups:

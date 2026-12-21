@@ -64,12 +64,13 @@ def collect(args):
     token_path.write_text(",".join(map(str, prompt_ids)) + "\n", encoding="ascii")
     trace_path = directory / "routing.bin"
 
-    # 一次运行只处理一个请求。关闭批量 prefill 和投机窗口，便于按层序恢复位置。
-    cmd = [str(engine), "generate", "--pack", str(pack), "--native", str(trunk),
+    # 原生 pack 要求正数预填充块和至少为 2 的验证窗口。仅记录专家池实际收到的位置。
+    # build-q4lite/strata 直接解析选项，不接受 generate 子命令。
+    cmd = [str(engine), "--pack", str(pack), "--native", str(trunk),
            "--native-dense-gguf", str(trunk), "--ple-gguf", str(shard2), "--ple-io", "mmap",
            "--expert-profile", str(profile), "--expert-cache", str(args.slots),
            "--tokens-file", str(token_path), "--max-new", str(args.max_new), "--max-context", str(args.context),
-           "--kv", "int8", "--prefill", "0", "--spec", "0", "--greedy", "--stats"]
+           "--kv", "int8", "--prefill", "1", "--spec", "2", "--greedy", "--stats"]
     if not args.baseline:
         cmd += ["--dump-routing", str(trace_path)]
 
@@ -109,6 +110,14 @@ def collect(args):
     (directory / "output.txt").write_text(tokenizer.decode(generated_ids) + "\n", encoding="utf-8")
 
     if not args.baseline:
+        # 此版本的批量提示词路径不写入路由。用引擎统计确认范围，不靠文件长度猜测。
+        prefill = re.search(r"^prefill\s+(\d+) tokens? in ", log_text, re.MULTILINE)
+        skipped = len(prompt_ids) - 1
+        if skipped and (not prefill or int(prefill[1]) != skipped):
+            raise ValueError("无法确认跳过的提示词位置数，请核对 engine.log")
+        manifest["routing_start_position"] = skipped
+        manifest["routing_note"] = "仅专家池路径，首位置为最后一个提示词；权重可能为零占位，仅使用专家 ID"
+        save_manifest()
         summary = convert(
             trace_path,
             directory / "converted",
@@ -117,6 +126,7 @@ def collect(args):
             top_k=8,
             prompt_tokens=len(prompt_ids),
             generated_tokens=len(generated_ids),
+            start_position=skipped,
         )
         print(f"已保存 {summary['records']} 条记录和 {summary['expert_accesses']} 次专家访问")
     print(f"生成了 {len(generated_ids)} 个 token，结果目录：{directory}")

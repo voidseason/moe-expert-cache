@@ -34,7 +34,10 @@ def _convert_into_dir(
     top_k,
     prompt_tokens,
     generated_tokens,
+    start_position=0,
 ):
+    if not 0 <= start_position < prompt_tokens:
+        raise ValueError("起始位置必须在提示词范围内")
     """读取路由轨迹，生成 CSV 和摘要，并返回摘要字典。"""
     input_path = Path(input_path)
     output_dir = Path(output_dir)
@@ -89,7 +92,7 @@ def _convert_into_dir(
             # 2. 解析层号和专家数量。
             layer, k = struct.unpack("<ii", header)
             # 计算当前record_count属于token中的哪一个位置
-            token_cur_position = record_count // layers
+            token_cur_position = start_position + record_count // layers
             # 计算当前record_count属于token中的哪一个层
             token_cur_expected_layer = record_count % layers
             
@@ -147,7 +150,7 @@ def _convert_into_dir(
             raise ValueError("轨迹为空，没有读到任何记录")
 
         # 本采集方式中，最后一个提示词位置产生第一个生成 token。
-        expected_records = (prompt_tokens + generated_tokens - 1) * layers
+        expected_records = (prompt_tokens + generated_tokens - 1 - start_position) * layers
         if record_count != expected_records:
             raise ValueError(
                 f"实际读取 {record_count} 条记录，预期为 {expected_records} 条"
@@ -165,6 +168,8 @@ def _convert_into_dir(
             "expert_accesses": prefill_accesses + decode_accesses,
             "prompt_tokens": prompt_tokens,
             "generated_tokens": generated_tokens,
+            "start_position": start_position,
+            "missing_prompt_positions": start_position,
             "phase_accesses": {
                 "prefill": prefill_accesses,
                 "decode": decode_accesses,
@@ -186,6 +191,7 @@ def convert(
     top_k,
     prompt_tokens,
     generated_tokens,
+    start_position=0,
 ):
     """先写入临时目录，全部转换成功后再生成正式结果目录。"""
     output_dir = Path(output_dir).absolute()
@@ -206,6 +212,7 @@ def convert(
             top_k=top_k,
             prompt_tokens=prompt_tokens,
             generated_tokens=generated_tokens,
+            start_position=start_position,
         )
         if output_dir.exists() or output_dir.is_symlink():
             raise FileExistsError(f"输出目录已经存在：{output_dir}")
