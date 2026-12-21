@@ -50,6 +50,31 @@ namespace moe_cache::bench {
         }
         *result = sum;
     }
+
+    // Day 11 补充实验：每个线程跨步读取，再把每个块的部分和累加到本次访问的结果。
+    // 与 CPU 一样按 uint32_t 自然溢出，改变加法顺序不改变最终值。
+    constexpr int checksum_threads = 256;
+    __global__ void parallel_checksum(const Word* weights, std::size_t count,
+                                      int rounds, Word* result)
+    {
+        __shared__ Word sums[checksum_threads];
+        const unsigned tid = threadIdx.x;
+        const std::size_t stride = blockDim.x * gridDim.x;
+        Word sum = 0;
+        for (std::size_t i = blockIdx.x * blockDim.x + tid; i < count; i += stride)
+            sum += compute_word(weights[i] + static_cast<Word>(i), rounds);
+
+        // 没有分到元素的线程也要参与同步，贡献值为 0。
+        sums[tid] = sum;
+        for (unsigned half = checksum_threads / 2; half > 0; half /= 2)
+        {
+            __syncthreads();
+            if (tid < half)
+                sums[tid] += sums[tid + half];
+        }
+        if (tid == 0)
+            atomicAdd(result, sums[0]);
+    }
 #endif
 } // namespace moe_cache::bench
 #undef MOE_HOST_DEVICE
